@@ -10,9 +10,10 @@ from fixtures.logs import Logs
 from fixtures.querier import get_column_data_from_response, make_query_request
 
 # Filter-operator coverage that 01_filter_expression.py (NOT semantics) and
-# 06_json_body.py (CONTAINS) leave out: ILIKE / NOT LIKE / NOT CONTAINS, the
-# `key:number` data-type-suffix disambiguator on an ambiguous key, and a
-# truly-unknown key (rejected as a bad request on this HEAD).
+# 06_json_body.py (CONTAINS) leave out: ILIKE / NOT LIKE / NOT CONTAINS and the
+# `key:number` data-type-suffix disambiguator on an ambiguous key. Unknown-key
+# behavior is covered by querierlogs/10_unknown_keys.py and
+# querier_json_body/04_unknown_keys.py.
 #
 # Data model mirrors 01_filter_expression.py::test_not_filter_expression:
 #   alpha-log: resources region="us-east"; attributes status_code=200 (number)
@@ -89,53 +90,3 @@ def test_logs_filter_operators_and_datatype_suffix(
     assert response.status_code == HTTPStatus.OK
     assert response.json()["status"] == "success"
     assert set(get_column_data_from_response(response.json(), "body")) == expected_bodies
-
-
-def test_logs_filter_key_not_found(
-    signoz: types.SigNoz,
-    create_user_admin: None,  # pylint: disable=unused-argument
-    get_token: Callable[[str, str], str],
-    insert_logs: Callable[[list[Logs]], None],
-) -> None:
-    """A filter on a key that exists in no context is rejected (400).
-
-    NOTE: reflects current HEAD behavior. The parked `convert-not-found-to-warning`
-    change will turn this into a 200 with a warning — update this assertion when it lands.
-    """
-    now = datetime.now(tz=UTC)
-    insert_logs(
-        [
-            Logs(
-                timestamp=now - timedelta(seconds=3),
-                body="alpha-log",
-                resources={"region": "us-east"},
-                attributes={"status_code": 200},
-            ),
-        ]
-    )
-    token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
-
-    response = make_query_request(
-        signoz,
-        token,
-        start_ms=int((now - timedelta(seconds=30)).timestamp() * 1000),
-        end_ms=int(now.timestamp() * 1000),
-        request_type="raw",
-        queries=[
-            {
-                "type": "builder_query",
-                "spec": {
-                    "name": "A",
-                    "signal": "logs",
-                    "disabled": False,
-                    "limit": 100,
-                    "offset": 0,
-                    "filter": {"expression": 'totally.unknown.key = "x"'},
-                    "order": [{"key": {"name": "timestamp"}, "direction": "desc"}],
-                    "having": {"expression": ""},
-                    "aggregations": [{"expression": "count()"}],
-                },
-            }
-        ],
-    )
-    assert response.status_code == HTTPStatus.BAD_REQUEST

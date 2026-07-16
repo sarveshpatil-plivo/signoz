@@ -174,7 +174,7 @@ func (m *defaultFieldMapper) getColumn(
 ) ([]*schema.Column, error) {
 	switch key.FieldContext {
 	case telemetrytypes.FieldContextResource:
-		return []*schema.Column{indexV3Columns["resources_string"], indexV3Columns["resource"]}, nil
+		return []*schema.Column{indexV3Columns["resource"], indexV3Columns["resources_string"]}, nil
 	case telemetrytypes.FieldContextScope:
 		return []*schema.Column{}, qbtypes.ErrColumnNotFound
 	case telemetrytypes.FieldContextAttribute:
@@ -287,16 +287,9 @@ func (m *defaultFieldMapper) resolveColumnExprs(
 		return nil, nil, nil, err
 	}
 
-	var newColumns []*schema.Column
-	var evolutionsEntries []*telemetrytypes.EvolutionEntry
-	if len(key.Evolutions) > 0 {
-		// we will use the corresponding column and its evolution entry for the query
-		newColumns, evolutionsEntries, err = qbtypes.SelectEvolutionsForColumns(columns, key.Evolutions, startNs, endNs)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-	} else {
-		newColumns = columns
+	newColumns, evolutionsEntries, err := qbtypes.SelectEvolutionsForColumns(columns, key.Evolutions, startNs, endNs)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	for i, column := range newColumns {
@@ -389,8 +382,6 @@ func (m *defaultFieldMapper) ColumnExpressionFor(
 		return "", err
 	}
 
-	// Single candidate: exists-guard wrap so an absent key yields NULL; multi-column and
-	// physical columns stay bare.
 	if len(candidates) == 1 {
 		value, err := m.FieldFor(ctx, orgID, startNs, endNs, candidates[0])
 		if err != nil {
@@ -398,7 +389,11 @@ func (m *defaultFieldMapper) ColumnExpressionFor(
 		}
 		exprs, existExprs, _, _ := m.resolveColumnExprs(ctx, startNs, endNs, candidates[0])
 		if len(exprs) == 1 && len(existExprs) == 1 {
-			return fmt.Sprintf("multiIf(%s, %s, NULL)", existExprs[0], value), nil
+			guard, err := m.existsExpressionFor(ctx, orgID, startNs, endNs, candidates[0], true)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("multiIf(%s, %s, NULL)", guard, value), nil
 		}
 		return value, nil
 	}
@@ -411,41 +406,52 @@ func (m *defaultFieldMapper) ColumnExpressionFor(
 		if err != nil {
 			return "", err
 		}
-		args = append(args, fmt.Sprintf("%s, toString(%s)", m.existsGuardFor(ctx, startNs, endNs, key, value), value))
+		guard, err := m.existsExpressionFor(ctx, orgID, startNs, endNs, key, true)
+		if err != nil {
+			return "", err
+		}
+		args = append(args, fmt.Sprintf("%s, toString(%s)", guard, value))
 	}
 	return fmt.Sprintf("multiIf(%s, NULL)", strings.Join(args, ", ")), nil
 }
 
-// membershipGuard returns the key's existence guard (mapContains / IS NOT NULL / _exists),
-// OR-combined across its columns, or "" when the column type has none (physical column).
-func (m *defaultFieldMapper) membershipGuard(ctx context.Context, startNs, endNs uint64, key *telemetrytypes.TelemetryFieldKey) string {
-	_, existExprs, _, err := m.resolveColumnExprs(ctx, startNs, endNs, key)
-	if err != nil || len(existExprs) == 0 {
-		return ""
-	}
-	if len(existExprs) == 1 {
-		return existExprs[0]
-	}
-	return "(" + strings.Join(existExprs, " OR ") + ")"
-}
-
-// existsGuardFor is membershipGuard with a non-empty fallback, for use as a multiIf branch
-// condition where a bare guard-less column still needs a discriminator.
-func (m *defaultFieldMapper) existsGuardFor(ctx context.Context, startNs, endNs uint64, key *telemetrytypes.TelemetryFieldKey, value string) string {
-	if g := m.membershipGuard(ctx, startNs, endNs, key); g != "" {
-		return g
-	}
-	return fmt.Sprintf("toString(%s) != ''", value)
-}
-
 // CandidateKeys prefers metadata matches for the name (or `{context}.{name}`); when none
 // match it synthesizes type-variant keys across the span attribute maps.
-func (m *defaultFieldMapper) CandidateKeys(_ context.Context, _ valuer.UUID, field *telemetrytypes.TelemetryFieldKey, value any, keys map[string][]*telemetrytypes.TelemetryFieldKey) []*telemetrytypes.TelemetryFieldKey {
+func (m *defaultFieldMapper) CandidateKeys(ctx context.Context, _ valuer.UUID, field *telemetrytypes.TelemetryFieldKey, value any, keys map[string][]*telemetrytypes.TelemetryFieldKey) []*telemetrytypes.TelemetryFieldKey {
 	if matches := keys[field.Name]; len(matches) > 0 {
 		return matches
 	}
 	if matches := keys[fmt.Sprintf("%s.%s", field.FieldContext.StringValue(), field.Name)]; len(matches) > 0 {
 		return matches
 	}
+	switch field.FieldContext {
+	case telemetrytypes.FieldContextSpan, telemetrytypes.FieldContextTrace, telemetrytypes.FieldContextLog:
+		if _, err := m.getColumn(ctx, 0, 0, field); err == nil {
+			clone := *field
+			return []*telemetrytypes.TelemetryFieldKey{&clone}
+		}
+		full := *field
+		full.Name = field.FieldContext.StringValue() + "." + field.Name
+		full.FieldContext = telemetrytypes.FieldContextUnspecified
+		return querybuilder.SynthesizeKeys(&full, value)
+	}
 	return querybuilder.SynthesizeKeys(field, value)
+}
+
+func (m *defaultFieldMapper) existsExpressionFor(
+	ctx context.Context,
+	orgID valuer.UUID,
+	tsStart, tsEnd uint64,
+	key *telemetrytypes.TelemetryFieldKey,
+	exists bool,
+) (string, error) {
+	columns, err := m.getColumn(ctx, tsStart, tsEnd, key)
+	if err != nil {
+		return "", err
+	}
+	fieldExpression, err := m.FieldFor(ctx, orgID, tsStart, tsEnd, key)
+	if err != nil {
+		return "", err
+	}
+	return querybuilder.ExistsExpression(columns, key, tsStart, tsEnd, fieldExpression, exists)
 }

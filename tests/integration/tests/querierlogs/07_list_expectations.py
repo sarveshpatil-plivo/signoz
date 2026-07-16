@@ -259,8 +259,9 @@ from fixtures.querier import (
                 limit=1,
                 order=[OrderBy(TelemetryFieldKey("attribute.timestamp"), "desc")],
             ),
-            lambda x: [],
+            lambda x: _flatten_log(x[0]),
             id="no-select-order-attr-timestamp-desc",
+            # attribute.timestamp is set only on x[0]; DESC puts it first, absent rows are NULL (last)
             # Behaviour: [BUG]
             # AdjustKeys logic adjusts key "attribute.timestamp" to "attribute.timestamp:string"
             # Because of aliasing bug, result is empty
@@ -304,12 +305,11 @@ from fixtures.querier import (
                 order=[OrderBy(TelemetryFieldKey("attribute.timestamp"), "desc")],
                 limit=1,
             ),
-            lambda x: [],  # Because of aliasing bug, this returns no data
+            lambda x: [x[0].id, x[0].timestamp],
             id="select-attr-timestamp-order-attr-timestamp-desc",
-            # Behaviour [BUG - user didn't get what they expected]:
-            # AdjustKeys logic adjusts key "attribute.timestamp" to "attribute.timestamp:string"
-            # Logs stmt builder by default adds timestamp field to select fields and ignores user input timestamp field
-            # Because of Logs stmt builder behaviour, we ran into aliasing bug, result is empty
+            # AdjustKeys adjusts "attribute.timestamp" to "attribute.timestamp:string"
+            # The selected attribute column's stripped alias collides with the auto-added
+            # intrinsic timestamp key in the row map; the intrinsic value wins
         ),
         pytest.param(
             BuilderQuery(
@@ -540,17 +540,16 @@ def test_logs_list_query_timestamp_expectations(
                 order=[OrderBy(TelemetryFieldKey("attribute.trace_id"), "desc")],
             ),
             lambda x: [
-                [*_flatten_log(x[1])[:14], x[1].attributes_string.get("trace_id", "")],
-                [*_flatten_log(x[2])[:14], x[2].attributes_string.get("trace_id", "")],
-                [*_flatten_log(x[0])[:14], x[0].attributes_string.get("trace_id", "")],
-                [*_flatten_log(x[3])[:14], x[3].attributes_string.get("trace_id", "")],
+                _flatten_log(x[1]),
+                _flatten_log(x[2]),
+                _flatten_log(x[0]),
+                _flatten_log(x[3]),
             ],
             id="no-select-attribute-trace-id-order",
             # Justification (expected values and row order):
-            # attribute.trace_id values: x[0]="", x[1]="2", x[2]="", x[3]=""
-            # Behaviour: [BUG - user didn't get what they expected]
-            # AdjustKeys adjusts "attribute.trace_id" to "attribute.trace_id:string"
-            # Order by attribute.trace_id maps to attributes_string['trace_id']
+            # attribute.trace_id values: x[0]=NULL, x[1]="2", x[2]=NULL, x[3]=NULL
+            # Order: DESC -> x[1]("2") first, absent rows are NULL and sort last in storage order
+            # The order-by expression is no longer selected, so the intrinsic trace_id column is intact
         ),
         pytest.param(
             BuilderQuery(
@@ -580,10 +579,10 @@ def test_logs_list_query_timestamp_expectations(
                 order=[OrderBy(TelemetryFieldKey("attribute.trace_id"), "desc")],
             ),
             lambda x: [
-                [x[1].id, x[1].timestamp, x[1].attributes_string.get("trace_id", "")],
-                [x[2].id, x[2].timestamp, x[2].attributes_string.get("trace_id", "")],
-                [x[0].id, x[0].timestamp, x[0].attributes_string.get("trace_id", "")],
-                [x[3].id, x[3].timestamp, x[3].attributes_string.get("trace_id", "")],
+                [x[1].id, x[1].timestamp, x[1].attributes_string.get("trace_id", None)],
+                [x[2].id, x[2].timestamp, x[2].attributes_string.get("trace_id", None)],
+                [x[0].id, x[0].timestamp, x[0].attributes_string.get("trace_id", None)],
+                [x[3].id, x[3].timestamp, x[3].attributes_string.get("trace_id", None)],
             ],
             id="select-attribute-trace-id-order-attribute-trace-id-desc",
             # Justification (expected values and row order):

@@ -80,7 +80,17 @@ func CollisionHandledFinalExpr(
 		if len(keysForField) == 0 {
 			// No metadata match: let the field mapper synthesize type-variant keys.
 			// keys were already checked above, so pass nil here.
-			keysForField = fm.CandidateKeys(ctx, orgID, field, nil, nil)
+			candidates := fm.CandidateKeys(ctx, orgID, field, nil, nil)
+
+			if jsonKeyToKey != nil && field.FieldContext == telemetrytypes.FieldContextUnspecified {
+				for _, key := range candidates {
+					if key.FieldContext == telemetrytypes.FieldContextBody {
+						keysForField = append(keysForField, key)
+					}
+				}
+			} else {
+				keysForField = candidates
+			}
 		}
 		if len(keysForField) == 0 {
 			// The mapper can't synthesize (e.g. metrics): fall back to the typo suggestion.
@@ -92,8 +102,12 @@ func CollisionHandledFinalExpr(
 			if err != nil {
 				return "", nil, err
 			}
-			fieldExpression, _ = fm.FieldFor(ctx, orgID, startNs, endNs, key)
-			fieldExpression, _ = DataTypeCollisionHandledFieldName(key, dummyValue, fieldExpression, qbtypes.FilterOperatorUnknown)
+			if key.FieldContext == telemetrytypes.FieldContextBody && !bodyJSONEnabled && jsonKeyToKey != nil {
+				fieldExpression, _ = jsonKeyToKey(ctx, key, qbtypes.FilterOperatorUnknown, dummyValue)
+			} else {
+				fieldExpression, _ = fm.FieldFor(ctx, orgID, startNs, endNs, key)
+				fieldExpression, _ = DataTypeCollisionHandledFieldName(key, dummyValue, fieldExpression, qbtypes.FilterOperatorUnknown)
+			}
 			stmts = append(stmts, fieldExpression)
 		}
 	} else {
