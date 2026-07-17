@@ -23,6 +23,7 @@ import (
 type Receiver struct {
 	*config.Receiver
 	GoogleChatConfigs []*GoogleChatReceiverConfig `json:"googlechat_configs,omitempty" yaml:"googlechat_configs,omitempty"`
+	PlivoConfigs      []*PlivoReceiverConfig      `json:"plivo_configs,omitempty" yaml:"plivo_configs,omitempty"`
 }
 
 // NewReceiver builds a Receiver from its JSON input, applying each notifier
@@ -46,6 +47,14 @@ func NewReceiver(input string) (*Receiver, error) {
 			return nil, err
 		}
 		receiver.GoogleChatConfigs[i] = defaulted
+	}
+
+	for i, pc := range receiver.PlivoConfigs {
+		defaulted, err := defaultedNotifierConfig(pc)
+		if err != nil {
+			return nil, err
+		}
+		receiver.PlivoConfigs[i] = defaulted
 	}
 
 	return receiver, nil

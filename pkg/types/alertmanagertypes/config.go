@@ -70,15 +70,17 @@ type Config struct {
 // on Receiver, and extensions to customConfigsOf + isEmpty.
 type customReceiverConfigs struct {
 	GoogleChat []*GoogleChatReceiverConfig
+	Plivo      []*PlivoReceiverConfig
 }
 
 func (c customReceiverConfigs) isEmpty() bool {
-	return len(c.GoogleChat) == 0
+	return len(c.GoogleChat) == 0 && len(c.Plivo) == 0
 }
 
 func customConfigsOf(receiver *Receiver) customReceiverConfigs {
 	return customReceiverConfigs{
 		GoogleChat: receiver.GoogleChatConfigs,
+		Plivo:      receiver.PlivoConfigs,
 	}
 }
 
@@ -182,6 +184,7 @@ func newRawFromConfig(c *config.Config, customConfigs map[string]customReceiverC
 		receivers[i] = &Receiver{
 			Receiver:          &base,
 			GoogleChatConfigs: custom.GoogleChat,
+			PlivoConfigs:      custom.Plivo,
 		}
 	}
 
@@ -305,6 +308,7 @@ func (c *Config) GetReceiver(name string) (*Receiver, error) {
 			return &Receiver{
 				Receiver:          &base,
 				GoogleChatConfigs: custom.GoogleChat,
+				PlivoConfigs:      custom.Plivo,
 			}, nil
 		}
 	}
@@ -377,6 +381,11 @@ func (c *Config) applyNativeDefaults() {
 		for _, gc := range custom.GoogleChat {
 			if gc.HTTPConfig == nil {
 				gc.HTTPConfig = httpDefault
+			}
+		}
+		for _, pc := range custom.Plivo {
+			if pc.HTTPConfig == nil {
+				pc.HTTPConfig = httpDefault
 			}
 		}
 	}
