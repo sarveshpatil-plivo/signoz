@@ -4,9 +4,9 @@ Integration-specific context for the Plivo alert channel in SigNoz. Read this be
 
 ## What this is
 
-A native SigNoz alert-notifier channel that sends alert notifications as SMS through the Plivo Messages API. It fires when an alert routed to a Plivo-configured receiver transitions state, mirroring the slack/msteamsv2 notifiers.
+A native SigNoz alert-notifier channel that sends alert notifications as SMS through the Plivo Messages API. It fires when an alert routed to a Plivo-configured receiver transitions state.
 
-## Plivo contract (ground truth: Plivo KB `sms.md`)
+## Plivo contract
 
 - Auth: HTTP Basic, `Auth ID` : `Auth Token`. Set on the request header, never in the URL.
 - Endpoint: `POST https://api.plivo.com/v1/Account/{AUTH_ID}/Message/`.
@@ -17,7 +17,7 @@ A native SigNoz alert-notifier channel that sends alert notifications as SMS thr
 
 ## Files
 
-- `pkg/types/alertmanagertypes/plivo.go` — `PlivoReceiverConfig` (config type + defaults + `UnmarshalYAML`). Mirrors `googlechat.go`.
+- `pkg/types/alertmanagertypes/plivo.go` — `PlivoReceiverConfig` (config type + defaults + `UnmarshalYAML`).
 - `pkg/alertmanager/alertmanagernotify/plivo/plivo.go` — the notifier (`New`, `Notify`).
 - Wiring touched (the native-notifier path GoogleChat scaffolded but never completed):
   - `pkg/types/alertmanagertypes/receiver.go` — `PlivoConfigs` field + defaulting loop in `NewReceiver`.
@@ -48,7 +48,7 @@ The channel-type discriminator (`plivo`) is derived automatically by reflection 
 ## Scope notes
 
 - SMS only. Plivo Voice (a phone call that reads out the alert, 201 on `POST Call/`) is NOT built: SigNoz alerting has no voice-call notifier concept — every channel is a text/payload push, so there is no slot to mirror. Voice would be a speculative new channel shape.
-- Get Plivo credentials: https://cx.plivo.com/?utm_source=github&utm_medium=oss&utm_campaign=signoz (console is `cx.plivo.com`, not `console.plivo.com`).
+- Get Plivo credentials from the [Plivo console](https://cx.plivo.com/?utm_source=github&utm_medium=oss&utm_campaign=signoz) (console is `cx.plivo.com`, not `console.plivo.com`).
 
 ## Testing
 
